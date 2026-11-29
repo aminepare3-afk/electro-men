@@ -1730,13 +1730,48 @@ app.patch("/api/admin/withdrawals/:id", async (req: express.Request, res: expres
 
 // ---- Admin : distributions (répartition d'un résultat d'opération) ----
 
+// Résumé de ce qui reste à distribuer sur une opération (pour l'UI).
+app.get("/api/admin/operations/:id/distributions-summary", async (req: express.Request, res: express.Response) => {
+  res.setHeader("Content-Type", "application/json");
+  if (!(await requireAdmin(req, res))) return;
+  if (!requireDb(res)) return;
+  const operationId = req.params.id;
+  try {
+    const { data: operation, error: opError } = await supabase!.from("operations").select("*").eq("id", operationId).single();
+    if (opError || !operation) return res.status(404).json({ success: false, error: "Opération introuvable." });
+    const { data: participations } = await supabase!
+      .from("participations")
+      .select("id, participant_id, amount_fcfa, distributed_amount_fcfa, status")
+      .eq("operation_id", operationId)
+      .eq("status", "active");
+    const totalCollected = participations?.reduce((s, p) => s + p.amount_fcfa, 0) || 0;
+    const totalDistributed = participations?.reduce((s, p) => s + (p.distributed_amount_fcfa || 0), 0) || 0;
+    const { data: distributions } = await supabase!
+      .from("distributions")
+      .select("id, total_amount_fcfa, status, created_at")
+      .eq("operation_id", operationId)
+      .order("created_at", { ascending: false });
+    return res.status(200).json({
+      success: true,
+      data: {
+        totalCollected,
+        totalDistributed,
+        remaining: totalCollected - totalDistributed,
+        distributions: distributions || [],
+      },
+    });
+  } catch (e: any) {
+    return res.status(500).json({ success: false, error: e?.message || "Erreur." });
+  }
+  });
+
 app.get("/api/admin/distributions", async (req: express.Request, res: express.Response) => {
   res.setHeader("Content-Type", "application/json");
   if (!(await requireAdmin(req, res))) return;
   if (!requireDb(res)) return;
   const { data, error } = await supabase!
     .from("distributions")
-    .select("*, operations(reference, title), distribution_lines(id)")
+    .select("*, operations(reference, title, status, target_amount_fcfa), distribution_lines(id)")
     .order("created_at", { ascending: false });
   if (error) return res.status(500).json({ success: false, error: error.message, data: [] });
   return res.status(200).json({ success: true, data });
@@ -1761,30 +1796,43 @@ app.get("/api/admin/distributions/:id", async (req: express.Request, res: expres
 });
 
 // Prépare une distribution : calcule la part de chaque participant au prorata de sa
-// participation active réelle. Ne touche à rien tant que ce n'est pas confirmé.
+// participation active réelle, SANS dépasser ce qu'il a réellement engagé. On peut
+// distribuer plusieurs fois le même lot (ex. tranches successives), tant que le total
+// distribué restant ne dépasse pas le total perçu.
 app.post("/api/admin/distributions", async (req: express.Request, res: express.Response) => {
   res.setHeader("Content-Type", "application/json");
   if (!(await requireAdmin(req, res))) return;
   if (!requireDb(res)) return;
   const { operationId, totalResultFcfa } = req.body || {};
   if (!operationId || totalResultFcfa === undefined || totalResultFcfa === 0) {
-    return res.status(400).json({ success: false, error: "Opération et résultat (non nul) requis." });
+    return res.status(400).json({ success: false, error: "Opération et montant (non nul) requis." });
   }
   const { data: operation, error: opError } = await supabase!.from("operations").select("*").eq("id", operationId).single();
   if (opError || !operation) return res.status(404).json({ success: false, error: "Opération introuvable." });
-  if (operation.status !== "closed") {
-    return res.status(400).json({ success: false, error: "L'opération doit être clôturée avant de préparer une distribution." });
+  if (operation.status === "cancelled") {
+    return res.status(400).json({ success: false, error: "Une opération annulée ne peut plus recevoir de distribution." });
   }
   const { data: participations, error: partError } = await supabase!
     .from("participations")
-    .select("id, participant_id, amount_fcfa")
+    .select("id, participant_id, amount_fcfa, distributed_amount_fcfa")
     .eq("operation_id", operationId)
     .eq("status", "active");
   if (partError) return res.status(500).json({ success: false, error: partError.message });
   if (!participations || participations.length === 0) {
     return res.status(400).json({ success: false, error: "Aucune participation active sur cette opération." });
   }
+
+  // Total perçu et déjà distribué sur cette opération.
   const totalCollected = participations.reduce((s, p) => s + p.amount_fcfa, 0);
+  const totalAlreadyDistributed = participations.reduce((s, p) => s + (p.distributed_amount_fcfa || 0), 0);
+  const distributable = totalCollected - totalAlreadyDistributed;
+  if (distributable <= 0) {
+    return res.status(400).json({ success: false, error: "Tout a déjà été distribué sur cette opération. Il ne reste rien à répartir." });
+  }
+  // Le montant distribué ne peut pas dépasser ce qui reste à distribuer (ni le perçu total).
+  if (totalResultFcfa > distributable) {
+    return res.status(400).json({ success: false, error: `Le montant (${totalResultFcfa} FCFA) dépasse le total encore distribuable (${distributable} FCFA).` });
+  }
 
   const { data: distribution, error: distError } = await supabase!
     .from("distributions")
@@ -1793,6 +1841,7 @@ app.post("/api/admin/distributions", async (req: express.Request, res: express.R
     .single();
   if (distError) return res.status(500).json({ success: false, error: distError.message });
 
+  // Pro-rata sur la base du montant réellement engagé par chacun.
   const lines = participations.map((p) => ({
     distribution_id: distribution.id,
     participant_id: p.participant_id,
@@ -1802,7 +1851,7 @@ app.post("/api/admin/distributions", async (req: express.Request, res: express.R
   if (linesError) return res.status(500).json({ success: false, error: linesError.message });
 
   await logAudit(null, "Admin", "create", `distributions/${distribution.id}`);
-  return res.status(200).json({ success: true, data: distribution });
+  return res.status(200).json({ success: true, data: distribution, remainingAfter: distributable - totalResultFcfa });
 });
 
 app.patch("/api/admin/distributions/:id", async (req: express.Request, res: express.Response) => {
@@ -1845,6 +1894,19 @@ app.patch("/api/admin/distributions/:id", async (req: express.Request, res: expr
     .eq("distribution_id", req.params.id);
   if (linesError) return res.status(500).json({ success: false, error: linesError.message });
 
+  // Vérification sécurité : on ne peut pas distribuer plus que ce qui reste.
+  const { data: participations } = await supabase!
+    .from("participations")
+    .select("id, participant_id, amount_fcfa, distributed_amount_fcfa")
+    .eq("operation_id", distribution.operation_id)
+    .eq("status", "active");
+  const totalCollected = participations?.reduce((s, p) => s + p.amount_fcfa, 0) || 0;
+  const totalAlready = participations?.reduce((s, p) => s + (p.distributed_amount_fcfa || 0), 0) || 0;
+  const distributable = totalCollected - totalAlready;
+  if (distribution.total_amount_fcfa > distributable) {
+    return res.status(400).json({ success: false, error: `Cette distribution (${distribution.total_amount_fcfa} FCFA) dépasse le montant restant à distribuer (${distributable} FCFA).` });
+  }
+
   const { data: operation } = await supabase!.from("operations").select("reference").eq("id", distribution.operation_id).single();
 
   for (const line of lines || []) {
@@ -1856,13 +1918,23 @@ app.patch("/api/admin/distributions/:id", async (req: express.Request, res: expr
       reference: operation?.reference || distribution.operation_id,
       note: "Distribution confirmée par l'admin.",
     });
-    await supabase!
+    // On met à jour le montant déjà distribué pour cette participation.
+    const { data: partRow } = await supabase!
       .from("participations")
-      .update({ status: "closed", result_fcfa: line.amount_fcfa })
+      .select("id, distributed_amount_fcfa")
       .eq("participant_id", line.participant_id)
-      .eq("operation_id", distribution.operation_id);
+      .eq("operation_id", distribution.operation_id)
+      .eq("status", "active")
+      .maybeSingle();
+    if (partRow) {
+      await supabase!
+        .from("participations")
+        .update({ distributed_amount_fcfa: partRow.distributed_amount_fcfa + line.amount_fcfa })
+        .eq("id", partRow.id);
+    }
   }
 
+  // On ne change plus le statut de l'opération (on peut en faire plusieurs).
   await supabase!.from("distributions").update({ status: "confirmed", confirmed_at: new Date().toISOString() }).eq("id", req.params.id);
   await logAudit(null, "Admin", "approve", `distributions/${req.params.id}`, "validated", "confirmed");
   return res.status(200).json({ success: true });

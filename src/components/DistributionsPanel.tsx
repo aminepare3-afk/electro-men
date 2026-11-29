@@ -3,10 +3,12 @@ import { TrendingUp, X, CheckCircle2, ShieldAlert, Trash2 } from 'lucide-react';
 import {
   getDistributions,
   getDistributionDetail,
+  getOperationDistributionSummary,
   createDistribution,
   distributionAction,
   DistributionRow,
   DistributionDetail,
+  OperationDistributionSummary,
 } from '../services/adminDistributionsService';
 import { getOperations } from '../services/operationsService';
 import { Operation } from '../types';
@@ -39,6 +41,8 @@ export const DistributionsPanel: React.FC<DistributionsPanelProps> = ({ adminPas
   const [selectedOpId, setSelectedOpId] = useState('');
   const [totalResult, setTotalResult] = useState('');
   const [creating, setCreating] = useState(false);
+  const [opSummary, setOpSummary] = useState<OperationDistributionSummary | null>(null);
+  const [opSummaryLoading, setOpSummaryLoading] = useState(false);
 
   const [detail, setDetail] = useState<DistributionDetail | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
@@ -50,11 +54,25 @@ export const DistributionsPanel: React.FC<DistributionsPanelProps> = ({ adminPas
     try {
       const [dists, ops] = await Promise.all([getDistributions(adminPassword), getOperations()]);
       setDistributions(dists);
-      setClosedOperations(ops.filter((o) => o.status === 'closed'));
+      // On autorise la distribution dès que l'opération est en cours (in_progress)
+      // ou clôturée (closed) : on peut répartir par tranches, pas seulement à la fin.
+      setClosedOperations(ops.filter((o) => o.status === 'closed' || o.status === 'in_progress'));
     } catch (e: any) {
       setError(e.message);
     } finally {
       setLoading(false);
+    }
+  };
+
+  const loadOpSummary = async (opId: string) => {
+    if (!opId) { setOpSummary(null); return; }
+    setOpSummaryLoading(true);
+    try {
+      setOpSummary(await getOperationDistributionSummary(adminPassword, opId));
+    } catch (e: any) {
+      setError(e.message);
+    } finally {
+      setOpSummaryLoading(false);
     }
   };
 
@@ -79,7 +97,11 @@ export const DistributionsPanel: React.FC<DistributionsPanelProps> = ({ adminPas
     e.preventDefault();
     const resultNum = Number(totalResult);
     if (!selectedOpId || !resultNum) {
-      setError('Opération et résultat (non nul) requis.');
+      setError('Opération et montant (non nul) requis.');
+      return;
+    }
+    if (opSummary && resultNum > opSummary.remaining) {
+      setError(`Le montant (${resultNum.toLocaleString('fr-FR')} FCFA) dépasse ce qui reste à distribuer (${opSummary.remaining.toLocaleString('fr-FR')} FCFA).`);
       return;
     }
     setCreating(true);
@@ -89,6 +111,7 @@ export const DistributionsPanel: React.FC<DistributionsPanelProps> = ({ adminPas
       setShowCreate(false);
       setSelectedOpId('');
       setTotalResult('');
+      setOpSummary(null);
       await load();
     } catch (e: any) {
       setError(e.message);
@@ -100,7 +123,7 @@ export const DistributionsPanel: React.FC<DistributionsPanelProps> = ({ adminPas
   const handleAction = async (id: string, action: 'validate' | 'confirm' | 'cancel') => {
     if (action === 'confirm') {
       const ok = window.confirm(
-        'Confirmer cette distribution ? Cette action est IRRÉVERSIBLE : elle écrit les bénéfices/pertes dans le grand livre de chaque participant.'
+        'Confirmer cette distribution ? Cette action est IRRÉVERSIBLE : elle écrit les bénéfices/pertes dans le grand livre de chaque participant. Tu peux en faire d\'autres plus tard, tant que le total distribué ne dépasse pas le perçu.'
       );
       if (!ok) return;
     }
@@ -147,7 +170,60 @@ export const DistributionsPanel: React.FC<DistributionsPanelProps> = ({ adminPas
         Préparer une distribution
       </button>
       {closedOperations.length === 0 && (
-        <p className="text-xs text-slate-400">Aucune opération clôturée disponible — clôture une opération dans l'onglet Opérations d'abord.</p>
+        <p className="text-xs text-slate-400">Aucune opération en cours ou clôturée disponible — passe-en une en « En cours » ou « Clôturée » dans l'onglet Opérations d'abord.</p>
+      )}
+
+      {showCreate && (
+        <div className="bg-white border border-slate-200 rounded-xl p-4 space-y-3">
+          <h3 className="text-sm font-bold text-slate-900">Nouvelle distribution</h3>
+          <p className="text-xs text-slate-500">
+            Tu peux distribuer <strong>plusieurs fois</strong> le même lot par tranches. Le montant reste plafonné au total perçu.
+          </p>
+          <div className="grid sm:grid-cols-3 gap-3">
+            <div>
+              <label className="text-xs font-mono uppercase text-slate-500 font-bold">Opération</label>
+              <select
+                value={selectedOpId}
+                onChange={(e) => { setSelectedOpId(e.target.value); setTotalResult(''); loadOpSummary(e.target.value); }}
+                className="w-full mt-1 px-3 py-2 border border-slate-300 rounded-xl text-sm outline-none focus:border-amber-500"
+              >
+                <option value="">— Choisir —</option>
+                {closedOperations.map((op) => (
+                  <option key={op.id} value={op.id}>{op.title} ({op.reference}) — {op.status === 'closed' ? 'clôturée' : 'en cours'}</option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="text-xs font-mono uppercase text-slate-500 font-bold">Montant à distribuer (FCFA)</label>
+              <input
+                type="number"
+                value={totalResult}
+                onChange={(e) => setTotalResult(e.target.value)}
+                placeholder="Ex : 50000"
+                className="w-full mt-1 px-3 py-2 border border-slate-300 rounded-xl text-sm outline-none focus:border-amber-500"
+              />
+            </div>
+            <div>
+              <label className="text-xs font-mono uppercase text-slate-500 font-bold">Reste à distribuer</label>
+              <div className="mt-1 px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm font-mono">
+                {opSummaryLoading ? '…' : opSummary ? `${opSummary.remaining.toLocaleString('fr-FR')} FCFA` : '—'}
+              </div>
+            </div>
+          </div>
+          {opSummary && opSummary.distributions.length > 0 && (
+            <div className="text-xs text-slate-500">
+              Déjà distribué sur cette opération : {opSummary.totalDistributed.toLocaleString('fr-FR')} FCFA
+            </div>
+          )}
+          <button
+            type="button"
+            onClick={handleCreate}
+            disabled={creating}
+            className="bg-amber-500 hover:bg-amber-600 disabled:opacity-50 text-slate-950 font-mono text-xs uppercase font-bold py-2.5 px-4 rounded-xl transition-colors"
+          >
+            {creating ? 'Calcul…' : 'Calculer la répartition'}
+          </button>
+        </div>
       )}
 
       {loading ? (
@@ -179,54 +255,6 @@ export const DistributionsPanel: React.FC<DistributionsPanelProps> = ({ adminPas
               </div>
             </button>
           ))}
-        </div>
-      )}
-
-      {/* Modal création */}
-      {showCreate && (
-        <div className="fixed inset-0 bg-black/50 z-[60] flex items-center justify-center p-4" onClick={() => setShowCreate(false)}>
-          <div className="bg-white rounded-2xl p-6 w-full max-w-sm" onClick={(e) => e.stopPropagation()}>
-            <div className="flex justify-between items-center mb-4">
-              <h3 className="font-bold text-lg text-slate-950">Préparer une distribution</h3>
-              <button onClick={() => setShowCreate(false)} className="text-slate-400 hover:text-slate-700">
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-            <form onSubmit={handleCreate} className="flex flex-col gap-3">
-              <div>
-                <label className="text-xs font-mono uppercase text-slate-500 font-bold">Opération clôturée *</label>
-                <select
-                  value={selectedOpId}
-                  onChange={(e) => setSelectedOpId(e.target.value)}
-                  className="w-full mt-1 px-3 py-2 border border-slate-300 rounded-xl text-sm outline-none focus:border-amber-500"
-                >
-                  <option value="">— Choisir —</option>
-                  {closedOperations.map((op) => (
-                    <option key={op.id} value={op.id}>{op.title} ({op.reference})</option>
-                  ))}
-                </select>
-              </div>
-              <div>
-                <label className="text-xs font-mono uppercase text-slate-500 font-bold">
-                  Résultat total (FCFA) — positif = bénéfice, négatif = perte
-                </label>
-                <input
-                  type="number"
-                  value={totalResult}
-                  onChange={(e) => setTotalResult(e.target.value)}
-                  className="w-full mt-1 px-3 py-2 border border-slate-300 rounded-xl text-sm outline-none focus:border-amber-500"
-                  placeholder="Ex : 150000 ou -50000"
-                />
-              </div>
-              <button
-                type="submit"
-                disabled={creating}
-                className="mt-2 bg-amber-500 hover:bg-amber-600 disabled:opacity-50 text-slate-950 font-mono text-xs uppercase font-bold py-2.5 rounded-xl transition-colors"
-              >
-                {creating ? 'Calcul…' : 'Calculer la répartition'}
-              </button>
-            </form>
-          </div>
         </div>
       )}
 

@@ -57,6 +57,7 @@ create table if not exists public.participations (
   amount_fcfa bigint not null check (amount_fcfa > 0),
   status text not null default 'active' check (status in ('active', 'closed', 'cancelled')),
   result_fcfa bigint, -- bénéfice (positif) ou perte (négatif), rempli à la clôture
+  distributed_amount_fcfa bigint not null default 0, -- total déjà distribué à ce participant pour cette opération
   created_at timestamptz not null default now()
 );
 
