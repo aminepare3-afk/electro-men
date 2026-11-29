@@ -3,7 +3,6 @@ import {
   X,
   Trash2,
   ShoppingCart,
-  Send,
   MapPin,
   History,
   RotateCcw,
@@ -15,12 +14,13 @@ import {
   Navigation,
   Loader2,
   Mail,
-  PartyPopper,
+  MessageCircle,
 } from 'lucide-react';
 import { Heart } from 'lucide-react';
 import { CartItem, PastOrder, Product } from '../types';
 import { getThumbnail, getFinalPrice } from '../utils/product';
 import { MOBILE_MONEY_CONFIG, isMobileMoneyEnabled } from '../config/mobileMoney';
+import { buildOrderWhatsAppUrl } from '../utils/whatsapp';
 
 interface DeliveryZone {
   id: string;
@@ -81,6 +81,8 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [lastOrderId, setLastOrderId] = useState<string | null>(null);
   const [lastOrderNumber, setLastOrderNumber] = useState<string | null>(null);
+  // Lien WhatsApp de la dernière commande : permet de le rouvrir si le navigateur a bloqué l'ouverture.
+  const [lastWhatsAppLink, setLastWhatsAppLink] = useState<string | null>(null);
 
   // Post-order contact capture ("stay in touch" email)
   const [contactEmail, setContactEmail] = useState('');
@@ -239,11 +241,13 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
     );
   };
 
-  // Submit the order to the server (no more WhatsApp redirect) and show a confirmation step.
+  // Validation du panier :
+  // 1) WhatsApp s'ouvre IMMÉDIATEMENT avec le récapitulatif complet de la commande
+  //    (c'est le commerçant qui la reçoit, plus l'admin).
+  // 2) La commande est ensuite enregistrée en base en arrière-plan : trace, décrément
+  //    du stock et suivi de commande continuent de fonctionner, sans rien afficher.
   const handleSubmitOrder = async () => {
     if (cart.length === 0) return;
-    setSubmitStatus('submitting');
-    setSubmitError(null);
 
     const order = {
       items: cart.map((item) => ({
@@ -271,6 +275,35 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
       website: honeypot, // rempli uniquement par les bots
     };
 
+    // --- 1) WhatsApp, ouvert de façon synchrone (sinon le navigateur bloque la fenêtre) ---
+    const whatsappLink = buildOrderWhatsAppUrl({
+      items: order.items,
+      subtotalFcfa,
+      deliveryFee,
+      totalFcfa,
+      customerName: order.customerName,
+      phone: order.phone,
+      city: order.city,
+      neighborhood: order.neighborhood,
+      deliveryMethod: order.deliveryMethod,
+      paymentMethod: order.paymentMethod,
+      paymentReference: order.paymentReference,
+      notes: order.notes,
+      latitude,
+      longitude,
+      addressText: geoAddress,
+    });
+    setLastWhatsAppLink(whatsappLink);
+    const waWindow = window.open(whatsappLink, '_blank');
+    if (!waWindow) {
+      // Popup bloquée : on ouvre dans l'onglet courant pour ne jamais perdre la commande.
+      window.location.href = whatsappLink;
+    }
+
+    setSubmitStatus('submitting');
+    setSubmitError(null);
+
+    // --- 2) Enregistrement silencieux en base (ne bloque jamais le client) ---
     try {
       const res = await fetch('/api/orders', {
         method: 'POST',
@@ -282,15 +315,14 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
         saveOrderToHistory(cart, json.orderNumber);
         setLastOrderId(json.id);
         setLastOrderNumber(json.orderNumber);
-        onClearCart();
-        setSubmitStatus('confirmed');
-      } else {
-        setSubmitError(json.error || "Erreur lors de l'envoi de la commande.");
-        setSubmitStatus('error');
       }
+      // En cas d'échec (produit épuisé, quota...) : le message WhatsApp est déjà parti,
+      // on n'affiche donc pas d'erreur bloquante au client.
     } catch (e) {
-      setSubmitError('Impossible de contacter le serveur. Vérifiez votre connexion.');
-      setSubmitStatus('error');
+      // Idem : WhatsApp reste le canal principal.
+    } finally {
+      onClearCart();
+      setSubmitStatus('confirmed');
     }
   };
 
@@ -319,6 +351,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
     setSubmitStatus('idle');
     setLastOrderId(null);
     setLastOrderNumber(null);
+    setLastWhatsAppLink(null);
     setContactEmail('');
     setContactDone(false);
     setContactSkipped(false);
@@ -396,22 +429,37 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
           {submitStatus === 'confirmed' ? (
             <div className="flex-1 overflow-y-auto p-6 flex flex-col items-center justify-center text-center space-y-5">
               <div className="w-16 h-16 rounded-full bg-emerald-100 flex items-center justify-center">
-                <PartyPopper className="w-8 h-8 text-emerald-600" />
+                <MessageCircle className="w-8 h-8 text-emerald-600" />
               </div>
               <div>
-                <h3 className="text-lg font-bold text-slate-900 font-mono">Commande envoyée !</h3>
-                <p className="text-sm text-slate-600 mt-1">
-                  Référence <span className="font-mono font-bold text-amber-800">{lastOrderNumber}</span>
-                </p>
+                <h3 className="text-lg font-bold text-slate-900 font-mono">Commande prête sur WhatsApp</h3>
                 <p className="text-xs text-slate-500 mt-2 max-w-xs mx-auto">
-                  Nous avons bien reçu votre commande et nous vous contacterons très vite pour confirmer la livraison.
+                  WhatsApp s'est ouvert avec le récapitulatif complet de votre commande.
+                  Appuyez sur <strong>Envoyer</strong> dans WhatsApp pour nous la transmettre.
                 </p>
+                {lastOrderNumber && (
+                  <p className="text-sm text-slate-600 mt-2">
+                    Référence <span className="font-mono font-bold text-amber-800">{lastOrderNumber}</span>
+                  </p>
+                )}
                 <p className="text-[11px] text-cyan-700 mt-2 max-w-xs mx-auto">
                   📍 Suivez son statut à tout moment dans l'onglet <strong>Historique</strong> du panier.
                 </p>
               </div>
 
-              {!contactDone && !contactSkipped ? (
+              {lastWhatsAppLink && (
+                <a
+                  href={lastWhatsAppLink}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="w-full max-w-xs py-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-mono font-bold uppercase flex items-center justify-center gap-2"
+                >
+                  <MessageCircle className="w-4 h-4" />
+                  Rouvrir WhatsApp
+                </a>
+              )}
+
+              {lastOrderId && !contactDone && !contactSkipped ? (
                 <div className="w-full max-w-xs p-4 rounded-xl bg-amber-50 border border-amber-200 space-y-3">
                   <div className="flex items-center gap-2 text-amber-900">
                     <Mail className="w-4 h-4" />
@@ -1124,12 +1172,12 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                 {submitStatus === 'submitting' ? (
                   <>
                     <Loader2 className="w-5 h-5 animate-spin" />
-                    <span>Envoi en cours...</span>
+                    <span>Ouverture de WhatsApp...</span>
                   </>
                 ) : (
                   <>
-                    <Send className="w-5 h-5" />
-                    <span>Commander</span>
+                    <MessageCircle className="w-5 h-5" />
+                    <span>Commander sur WhatsApp</span>
                   </>
                 )}
               </button>

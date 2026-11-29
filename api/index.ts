@@ -694,8 +694,10 @@ app.post("/api/orders", async (req: express.Request, res: express.Response) => {
       }
     }
 
-    // Notify admins in the background — never block or fail the order on notification errors.
-    notifyAdminsOfNewOrder(record).catch((e) => console.error("[Push Notify]", e));
+    // Les commandes arrivent désormais directement sur WhatsApp de la boutique :
+    // plus de notification push "nouvelle commande" à l'admin.
+    // (Pour réactiver l'ancien comportement, décommenter la ligne ci-dessous.)
+    // notifyAdminsOfNewOrder(record).catch((e) => console.error("[Push Notify]", e));
 
     return res.status(200).json({ success: true, id, orderNumber });
   } catch (e: any) {
