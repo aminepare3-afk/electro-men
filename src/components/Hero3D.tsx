@@ -245,7 +245,7 @@ export const Hero3D: React.FC<Hero3DProps> = ({
                       src={getMainImage(current)}
                       alt={current.name}
                       loading="eager"
-                      className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
+                      className="w-full h-full object-contain bg-white group-hover:scale-105 transition-transform duration-500"
                     />
                     {hasDiscount(current) ? (
                       <span className="absolute top-3 left-3 px-2.5 py-1 rounded-md bg-red-600 text-white font-mono font-bold text-xs shadow-md flex items-center gap-1">

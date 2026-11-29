@@ -34,7 +34,20 @@ const LABEL_TO_STATUS: Record<string, StockStatus> = {
   'out_of_stock': 'OUT_OF_STOCK',
 };
 
-function csvEscape(value: string): string {
+/**
+ * Protection contre l'injection de formules (CSV injection) : une cellule commençant par = + - @
+ * peut être exécutée comme une formule quand le fichier est ouvert dans Excel / Google Sheets.
+ * On préfixe ces valeurs d'une apostrophe, sauf les simples nombres / numéros de téléphone.
+ */
+function neutralizeFormula(value: string): string {
+  if (/^[=+\-@\t\r]/.test(value) && !/^[+-]?[\d\s().,-]+$/.test(value)) {
+    return "'" + value;
+  }
+  return value;
+}
+
+function csvEscape(raw: string): string {
+  const value = neutralizeFormula(raw);
   if (value.includes(',') || value.includes('"') || value.includes('\n')) {
     return `"${value.replace(/"/g, '""')}"`;
   }

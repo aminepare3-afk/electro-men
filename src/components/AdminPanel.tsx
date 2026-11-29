@@ -255,6 +255,19 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   const [pushLoading, setPushLoading] = useState(false);
   const [pushError, setPushError] = useState<string | null>(null);
 
+  // Alerte sécurité : visible uniquement ici, une fois connecté (jamais sur une route publique).
+  const [securityStatus, setSecurityStatus] = useState<{ adminPasswordWeak: boolean; pushConfigured: boolean } | null>(null);
+  useEffect(() => {
+    if (!isAuthenticated) return;
+    fetch('/api/admin/security-status', { headers: { 'x-admin-password': passwordInput } })
+      .then((r) => r.json())
+      .then((j) => {
+        if (j?.success) setSecurityStatus({ adminPasswordWeak: !!j.adminPasswordWeak, pushConfigured: !!j.pushConfigured });
+      })
+      .catch(() => {});
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isAuthenticated]);
+
   const urlBase64ToUint8Array = (base64String: string): Uint8Array => {
     const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
     const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
@@ -293,7 +306,10 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
       }
       const registration = await navigator.serviceWorker.ready;
       const keyRes = await fetch('/api/push/vapid-public-key');
-      const { publicKey } = await keyRes.json();
+      const { publicKey, error: keyError } = await keyRes.json();
+      if (!publicKey) {
+        throw new Error(keyError || "Les notifications push ne sont pas configurées sur le serveur.");
+      }
       const subscription = await registration.pushManager.subscribe({
         userVisibleOnly: true,
         applicationServerKey: urlBase64ToUint8Array(publicKey),
@@ -725,6 +741,20 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
           )}
         </div>
       </div>
+
+      {securityStatus?.adminPasswordWeak && (
+        <div className="p-4 rounded-xl bg-red-50 border-2 border-red-300 flex items-start gap-3">
+          <ShieldAlert className="w-5 h-5 text-red-600 shrink-0 mt-0.5" />
+          <div className="text-xs text-red-900 space-y-1">
+            <p className="font-mono font-bold uppercase">Mot de passe administrateur trop faible</p>
+            <p>
+              Le mot de passe actuel est court ou trop simple à deviner. Change-le maintenant dans Vercel → Settings →
+              Environment Variables → <strong>ADMIN_PASSWORD</strong> (au moins 12 caractères, mélange de lettres,
+              chiffres et symboles), puis clique sur Redeploy.
+            </p>
+          </div>
+        </div>
+      )}
 
       {/* Tabs */}
       <div className="flex flex-col gap-4 border-b border-slate-200 pb-4">

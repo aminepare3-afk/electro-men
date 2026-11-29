@@ -9,13 +9,22 @@ const SUPABASE_URL = (process.env.SUPABASE_URL || "").trim();
 const SUPABASE_SERVICE_ROLE_KEY = (process.env.SUPABASE_SERVICE_ROLE_KEY || "").trim();
 const ADMIN_PASSWORD = (process.env.ADMIN_PASSWORD || "Electron").trim();
 
-const VAPID_PUBLIC_KEY = (process.env.VAPID_PUBLIC_KEY || "BBBREOYEVnxerRHczIgqH_5NEj6bJ2Fr6833VuIwguQLNG1GXoP-6UX6-oDxj1vdbsSAwubFD0KnJ5ZcgvSHnvI").trim();
-const VAPID_PRIVATE_KEY = (process.env.VAPID_PRIVATE_KEY || "vGv9vS2kXVSLkM977vMZZDI0IyalsMOtI6-Kl4YIBTI").trim();
-webpush.setVapidDetails("mailto:contact@electro-men.com", VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY);
+// Clés des notifications push : UNIQUEMENT via les variables d'environnement Vercel
+// (VAPID_PUBLIC_KEY / VAPID_PRIVATE_KEY). Jamais écrites dans le code : le dépôt GitHub est public.
+const VAPID_PUBLIC_KEY = (process.env.VAPID_PUBLIC_KEY || "").trim();
+const VAPID_PRIVATE_KEY = (process.env.VAPID_PRIVATE_KEY || "").trim();
+const pushConfigured = !!(VAPID_PUBLIC_KEY && VAPID_PRIVATE_KEY);
+if (pushConfigured) {
+  try {
+    webpush.setVapidDetails("mailto:contact@electro-men.com", VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY);
+  } catch (e) {
+    console.error("[VAPID] Clés invalides:", e);
+  }
+}
 
 /** Envoie une notification push à tous les admins abonnés. Ignore silencieusement les échecs. */
 async function notifyAdminsOfNewOrder(order: any): Promise<void> {
-  if (!supabase) return;
+  if (!supabase || !pushConfigured) return;
   try {
     const { data: subs } = await supabase.from("push_subscriptions").select("id, data");
     if (!subs || subs.length === 0) return;
@@ -488,33 +497,95 @@ app.delete("/api/products", async (req: express.Request, res: express.Response) 
   }
 });
 
+// ---- Validation / nettoyage des données envoyées par le navigateur ----
+// Règle d'or : le serveur ne fait JAMAIS confiance à ce que le client envoie (prix, quantités, textes).
+
+/** Texte brut sûr : sans balises HTML, sans caractères de contrôle, longueur limitée. */
+function cleanText(value: unknown, maxLen: number): string {
+  if (typeof value !== "string") return "";
+  return value
+    .replace(/[\u0000-\u001F\u007F]/g, " ")
+    .replace(/[<>]/g, "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, maxLen);
+}
+
+/** Numéro de téléphone : chiffres/espaces/+/()-. uniquement, entre 8 et 15 chiffres. */
+function cleanPhone(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const kept = value.replace(/[^\d+\s().-]/g, "").trim().slice(0, 25);
+  const digits = kept.replace(/\D/g, "");
+  return digits.length >= 8 && digits.length <= 15 ? kept : null;
+}
+
+/** Email simple et strict (pas de caractères permettant d'injecter des paramètres dans un lien mailto:). */
+function cleanEmail(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const e = value.trim().slice(0, 120);
+  return /^[^\s@<>"',;:()[\]\\?&=]+@[^\s@<>"',;:()[\]\\?&=]+\.[^\s@<>"',;:()[\]\\?&=]{2,}$/.test(e) ? e : null;
+}
+
+function cleanCoord(value: unknown, min: number, max: number): number | undefined {
+  return typeof value === "number" && Number.isFinite(value) && value >= min && value <= max ? value : undefined;
+}
+
+// Limite par adresse IP (en plus de la limite par téléphone) : 8 commandes / heure.
+// "Best effort" : la mémoire est propre à chaque instance serverless, mais freine déjà les envois en rafale.
+const ORDER_IP_WINDOW_MS = 60 * 60 * 1000;
+const ORDER_IP_MAX = 8;
+const orderAttemptsByIp = new Map<string, number[]>();
+function orderIpAllowed(req: express.Request): boolean {
+  const ip = getClientIp(req);
+  const now = Date.now();
+  const recent = (orderAttemptsByIp.get(ip) || []).filter((t) => now - t < ORDER_IP_WINDOW_MS);
+  if (recent.length >= ORDER_IP_MAX) {
+    orderAttemptsByIp.set(ip, recent);
+    return false;
+  }
+  recent.push(now);
+  orderAttemptsByIp.set(ip, recent);
+  return true;
+}
+
 // CREATE order (public — placed by customers at checkout, no admin password needed)
 app.post("/api/orders", async (req: express.Request, res: express.Response) => {
   res.setHeader("Content-Type", "application/json");
   if (!requireDb(res)) return;
 
-  const order = req.body?.order;
+  const raw = req.body?.order;
 
   // Honeypot anti-bot: a hidden field real customers never fill. If it's filled, silently
   // pretend success (so the bot doesn't learn to adapt) without ever touching the database.
-  if (order?.website) {
+  if (raw?.website) {
     return res.status(200).json({ success: true, id: "noop", orderNumber: "CMD-000000" });
   }
 
-  if (!order || !Array.isArray(order.items) || order.items.length === 0) {
-    return res.status(400).json({ success: false, error: "Commande invalide (panier vide)." });
+  if (!orderIpAllowed(req)) {
+    return res.status(429).json({
+      success: false,
+      error: "Trop de commandes envoyées depuis cet appareil. Réessayez plus tard ou contactez-nous directement.",
+    });
   }
-  if (!order.customerName || !order.phone) {
-    return res.status(400).json({ success: false, error: "Nom et téléphone requis." });
+
+  const customerName = cleanText(raw?.customerName, 80);
+  const phone = cleanPhone(raw?.phone);
+  if (!customerName || !phone) {
+    return res.status(400).json({ success: false, error: "Un nom et un numéro de téléphone valides sont requis." });
+  }
+
+  const rawItems: any[] = Array.isArray(raw?.items) ? raw.items.slice(0, 50) : [];
+  if (rawItems.length === 0) {
+    return res.status(400).json({ success: false, error: "Commande invalide (panier vide)." });
   }
 
   try {
-    // Basic rate limiting: block a phone number placing more than 3 orders in 10 minutes.
+    // Limite par téléphone : 3 commandes max en 10 minutes.
     const tenMinutesAgo = new Date(Date.now() - 10 * 60 * 1000).toISOString();
     const { count: recentCount } = await supabase!
       .from("orders")
       .select("id", { count: "exact", head: true })
-      .eq("data->>phone", order.phone)
+      .eq("data->>phone", phone)
       .gte("created_at", tenMinutesAgo);
     if ((recentCount || 0) >= 3) {
       return res.status(429).json({
@@ -523,13 +594,80 @@ app.post("/api/orders", async (req: express.Request, res: express.Response) => {
       });
     }
 
+    // Les articles, prix et totaux sont RECALCULÉS ici à partir du catalogue réel :
+    // un client ne peut ni changer un prix, ni inventer un produit, ni envoyer une quantité aberrante.
+    const productIds = [
+      ...new Set(rawItems.map((it) => (typeof it?.productId === "string" ? it.productId : "")).filter(Boolean)),
+    ];
+    const { data: productRows } = await supabase!.from("products").select("id, data").in("id", productIds);
+    const productsById = new Map<string, any>((productRows || []).map((r: any) => [r.id, r.data]));
+
+    const items: any[] = [];
+    const qtyByProduct = new Map<string, number>();
+    let subtotal = 0;
+    for (const it of rawItems) {
+      const p = productsById.get(it?.productId);
+      if (!p) {
+        return res.status(400).json({
+          success: false,
+          error: "Un produit de votre panier n'est plus disponible. Rechargez la page puis réessayez.",
+        });
+      }
+      if (p.status === "OUT_OF_STOCK") {
+        return res.status(400).json({ success: false, error: `« ${cleanText(p.name, 80)} » est épuisé.` });
+      }
+      const quantity = Math.min(99, Math.max(1, Math.floor(Number(it?.quantity) || 1)));
+      const discount = Number(p.discountPercent) > 0 && Number(p.discountPercent) < 100 ? Number(p.discountPercent) : 0;
+      const unitPrice = Math.max(0, Math.round(Number(p.priceFcfa) * (1 - discount / 100)));
+      items.push({
+        productId: it.productId,
+        name: cleanText(p.name, 200),
+        mpn: cleanText(p.mpn, 80),
+        quantity,
+        unitPrice,
+        discountPercent: discount || undefined,
+      });
+      qtyByProduct.set(it.productId, (qtyByProduct.get(it.productId) || 0) + quantity);
+      subtotal += unitPrice * quantity;
+    }
+
+    // Frais de livraison : acceptés uniquement s'ils correspondent à une zone réellement configurée par l'admin.
+    const deliveryMethod = raw?.deliveryMethod === "Retrait en boutique" ? "Retrait en boutique" : "Livraison à domicile";
+    const city = cleanText(raw?.city, 60);
+    let deliveryFee = 0;
+    const claimedFee = Number(raw?.deliveryFee);
+    if (deliveryMethod !== "Retrait en boutique" && Number.isFinite(claimedFee) && claimedFee > 0) {
+      const { data: settingsRow } = await supabase!.from("settings").select("data").eq("id", "general").maybeSingle();
+      const zones: any[] = Array.isArray(settingsRow?.data?.deliveryZones) ? settingsRow!.data.deliveryZones : [];
+      if (zones.some((z) => z?.city === city && Number(z?.feeFcfa) === claimedFee)) {
+        deliveryFee = claimedFee;
+      }
+    }
+
+    const paymentMethod = ["cash", "orange_money", "moov_money"].includes(raw?.paymentMethod) ? raw.paymentMethod : "cash";
+
     const id = `order-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
     const orderNumber = `CMD-${Math.floor(100000 + Math.random() * 900000)}`;
-    const { website, ...cleanOrder } = order;
+    // Liste blanche : seuls ces champs, nettoyés, sont enregistrés (rien d'autre venant du navigateur).
     const record = {
-      ...cleanOrder,
       id,
       orderNumber,
+      items,
+      subtotalFcfa: subtotal,
+      deliveryFee,
+      totalFcfa: subtotal + deliveryFee,
+      customerName,
+      phone,
+      email: cleanEmail(raw?.email) || undefined,
+      city,
+      neighborhood: cleanText(raw?.neighborhood, 120),
+      deliveryMethod,
+      notes: cleanText(raw?.notes, 500),
+      latitude: cleanCoord(raw?.latitude, -90, 90),
+      longitude: cleanCoord(raw?.longitude, -180, 180),
+      addressText: cleanText(raw?.addressText, 300) || undefined,
+      paymentMethod,
+      paymentReference: cleanText(raw?.paymentReference, 60) || undefined,
       status: "new",
       createdAt: new Date().toISOString(),
     };
@@ -539,26 +677,20 @@ app.post("/api/orders", async (req: express.Request, res: express.Response) => {
       return res.status(500).json({ success: false, error: error.message });
     }
 
-    // Best-effort stock decrement — never fails the order if a product was deleted/changed meanwhile.
-    for (const item of order.items) {
+    // Décrément du stock — uniquement pour les produits « En stock » (un produit « Sur commande »
+    // ne doit jamais passer en « Épuisé » parce qu'on le commande). Ne fait jamais échouer la commande.
+    for (const [productId, qty] of qtyByProduct) {
       try {
-        const { data: productRow } = await supabase!
-          .from("products")
-          .select("data")
-          .eq("id", item.productId)
-          .single();
-        if (productRow?.data) {
-          const currentStock = Number(productRow.data.stock) || 0;
-          const newStock = Math.max(0, currentStock - Number(item.quantity || 0));
-          const updatedProduct = {
-            ...productRow.data,
-            stock: newStock,
-            status: newStock === 0 ? "OUT_OF_STOCK" : productRow.data.status,
-          };
-          await supabase!.from("products").update({ data: updatedProduct }).eq("id", item.productId);
+        const p = productsById.get(productId);
+        if (p && p.status === "IN_STOCK") {
+          const newStock = Math.max(0, (Number(p.stock) || 0) - qty);
+          await supabase!
+            .from("products")
+            .update({ data: { ...p, stock: newStock, status: newStock === 0 ? "OUT_OF_STOCK" : p.status } })
+            .eq("id", productId);
         }
       } catch (stockErr) {
-        console.error("[Stock decrement]", item.productId, stockErr);
+        console.error("[Stock decrement]", productId, stockErr);
       }
     }
 
@@ -568,13 +700,19 @@ app.post("/api/orders", async (req: express.Request, res: express.Response) => {
     return res.status(200).json({ success: true, id, orderNumber });
   } catch (e: any) {
     console.error("[POST /api/orders]", e);
-    return res.status(500).json({ success: false, error: e?.message || "Erreur serveur." });
+    return res.status(500).json({ success: false, error: "Erreur serveur. Réessayez dans un instant." });
   }
 });
 
 // PUBLIC VAPID key — needed by the browser to create a push subscription
 app.get("/api/push/vapid-public-key", (req: express.Request, res: express.Response) => {
   res.setHeader("Content-Type", "application/json");
+  if (!pushConfigured) {
+    return res.status(503).json({
+      publicKey: null,
+      error: "Les notifications push ne sont pas encore configurées sur le serveur (clés VAPID manquantes dans Vercel).",
+    });
+  }
   res.json({ publicKey: VAPID_PUBLIC_KEY });
 });
 
@@ -720,9 +858,10 @@ app.delete("/api/orders", async (req: express.Request, res: express.Response) =>
 app.post("/api/orders/contact", async (req: express.Request, res: express.Response) => {
   res.setHeader("Content-Type", "application/json");
   if (!requireDb(res)) return;
-  const { id, email } = req.body || {};
+  const id = typeof req.body?.id === "string" ? req.body.id : "";
+  const email = cleanEmail(req.body?.email);
   if (!id || !email) {
-    return res.status(400).json({ success: false, error: "Email requis." });
+    return res.status(400).json({ success: false, error: "Un email valide est requis." });
   }
   try {
     const { data: existing, error: fetchError } = await supabase!.from("orders").select("data").eq("id", id).single();
@@ -854,6 +993,17 @@ app.get("/api/health", async (req: express.Request, res: express.Response) => {
     database: supabase ? "connected" : "not_configured",
     databaseError: supabaseInitError || undefined,
     storageBucket: storageStatus,
+  });
+});
+
+// Statut de sécurité — réservé aux admins connectés (surtout pas public : ça renseignerait un attaquant).
+app.get("/api/admin/security-status", async (req: express.Request, res: express.Response) => {
+  res.setHeader("Content-Type", "application/json");
+  if (!(await requireAdmin(req, res))) return;
+  res.json({
+    success: true,
+    adminPasswordWeak: ADMIN_PASSWORD === "Electron" || ADMIN_PASSWORD.length < 12,
+    pushConfigured,
   });
 });
 
