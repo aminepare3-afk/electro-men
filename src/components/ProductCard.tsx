@@ -69,7 +69,7 @@ export const ProductCard: React.FC<ProductCardProps> = ({
   };
 
   return (
-    <div className="group relative rounded-xl sm:rounded-2xl bg-white border border-slate-200 hover:border-amber-400 shadow-sm hover:shadow-lg flex flex-col justify-between overflow-hidden transition-shadow duration-200">
+    <div className="cv-card group relative rounded-xl sm:rounded-2xl bg-white border border-slate-200 hover:border-amber-400 shadow-sm hover:shadow-lg flex flex-col justify-between overflow-hidden transition-shadow duration-200">
       {/* Top Image Container */}
       <div
         className="relative h-28 sm:h-40 lg:h-48 w-full bg-white overflow-hidden cursor-pointer"
@@ -98,7 +98,7 @@ export const ProductCard: React.FC<ProductCardProps> = ({
         {/* Photo count badge */}
         {product.images && product.images.length > 1 && (
           <div className="absolute bottom-1.5 sm:bottom-3 left-1.5 sm:left-3">
-            <span className="px-1.5 py-0.5 rounded bg-slate-900/80 text-white font-mono text-[9px] flex items-center gap-1 backdrop-blur-md">
+            <span className="px-1.5 py-0.5 rounded bg-slate-900/80 text-white font-mono text-[9px] flex items-center gap-1">
               <Images className="w-2.5 h-2.5 sm:w-3 sm:h-3" /> {product.images.length}
             </span>
           </div>
@@ -106,20 +106,20 @@ export const ProductCard: React.FC<ProductCardProps> = ({
 
         {/* MPN Reference Badge */}
         <div className="absolute top-1.5 sm:top-3 left-1.5 sm:left-3 flex flex-wrap gap-1">
-          <span className="px-1.5 sm:px-2.5 py-0.5 sm:py-1 rounded-md bg-white/95 border border-amber-300 text-amber-900 font-mono font-bold text-[9px] sm:text-xs shadow-md backdrop-blur-md truncate max-w-[80px] sm:max-w-none">
+          <span className="px-1.5 sm:px-2.5 py-0.5 sm:py-1 rounded-md bg-white/95 border border-amber-300 text-amber-900 font-mono font-bold text-[9px] sm:text-xs shadow-md truncate max-w-[80px] sm:max-w-none">
             {product.mpn}
           </span>
         </div>
 
         {/* Category Tag */}
         <div className="absolute top-1.5 sm:top-3 right-1.5 sm:right-3 flex flex-col items-end gap-1 sm:gap-1.5">
-          <span className="hidden sm:inline-block px-2 py-0.5 rounded bg-slate-900/85 text-white font-mono text-[10px] uppercase tracking-wider backdrop-blur-md shadow-sm">
+          <span className="hidden sm:inline-block px-2 py-0.5 rounded bg-slate-900/85 text-white font-mono text-[10px] uppercase tracking-wider shadow-sm">
             {product.category}
           </span>
           <button
             type="button"
             onClick={handleShare}
-            className="w-6 h-6 sm:w-7 sm:h-7 rounded-full bg-white/90 hover:bg-white text-slate-700 hover:text-amber-700 flex items-center justify-center shadow-sm backdrop-blur-md transition-colors"
+            className="w-6 h-6 sm:w-7 sm:h-7 rounded-full bg-white/90 hover:bg-white text-slate-700 hover:text-amber-700 flex items-center justify-center shadow-sm transition-colors"
             title="Partager ce produit"
           >
             <Share2 className="w-3 h-3 sm:w-3.5 sm:h-3.5" />
@@ -131,7 +131,7 @@ export const ProductCard: React.FC<ProductCardProps> = ({
                 e.stopPropagation();
                 onToggleFavorite(product.id);
               }}
-              className={`w-6 h-6 sm:w-7 sm:h-7 rounded-full flex items-center justify-center shadow-sm backdrop-blur-md transition-colors ${
+              className={`w-6 h-6 sm:w-7 sm:h-7 rounded-full flex items-center justify-center shadow-sm transition-colors ${
                 isFavorite ? 'bg-red-500 text-white' : 'bg-white/90 hover:bg-white text-slate-700 hover:text-red-500'
               }`}
               title={isFavorite ? 'Retirer des favoris' : 'Ajouter aux favoris'}
@@ -154,7 +154,7 @@ export const ProductCard: React.FC<ProductCardProps> = ({
               e.stopPropagation();
               onToggleCompare(product);
             }}
-            className={`absolute bottom-1.5 sm:bottom-3 right-1.5 sm:right-3 px-1.5 sm:px-2.5 py-0.5 sm:py-1 rounded-lg font-mono text-[9px] sm:text-[11px] font-bold flex items-center gap-1 sm:gap-1.5 shadow-md backdrop-blur-md transition-colors ${
+            className={`absolute bottom-1.5 sm:bottom-3 right-1.5 sm:right-3 px-1.5 sm:px-2.5 py-0.5 sm:py-1 rounded-lg font-mono text-[9px] sm:text-[11px] font-bold flex items-center gap-1 sm:gap-1.5 shadow-md transition-colors ${
               isCompared
                 ? 'bg-amber-500 text-slate-950 border border-amber-400 ring-2 ring-amber-400/50'
                 : 'bg-slate-900/80 hover:bg-slate-900 text-slate-200 border border-slate-700'

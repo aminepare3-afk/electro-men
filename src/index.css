@@ -1,1 +1,26 @@
 @import "tailwindcss";
+
+/*
+ * Fluidité du scroll.
+ *
+ * Les cartes produits hors écran ne sont ni mises en page ni peintes tant que
+ * l'utilisateur n'approche pas : sur une grille de 30+ cartes, c'est le plus gros
+ * gain de fluidité sur mobile. `contain-intrinsic-size` réserve la hauteur pour
+ * éviter que la barre de défilement ne saute.
+ */
+.cv-card {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 320px;
+}
+
+/* Respecte les utilisateurs qui désactivent les animations (accessibilité + batterie). */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

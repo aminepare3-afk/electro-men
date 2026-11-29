@@ -28,7 +28,7 @@ export const CompareFloatingBar: React.FC<CompareFloatingBarProps> = ({
         transition={{ type: 'spring', damping: 25, stiffness: 300 }}
         className="fixed bottom-5 left-1/2 -translate-x-1/2 z-40 max-w-xl w-[92%] sm:w-auto"
       >
-        <div className="bg-slate-900/95 backdrop-blur-xl text-white p-3 sm:px-5 sm:py-3.5 rounded-2xl shadow-2xl border border-amber-500/40 flex items-center justify-between gap-3 sm:gap-6">
+        <div className="bg-slate-900/95 text-white p-3 sm:px-5 sm:py-3.5 rounded-2xl shadow-2xl border border-amber-500/40 flex items-center justify-between gap-3 sm:gap-6">
           
           {/* Left Title & Items */}
           <div className="flex items-center gap-3 overflow-x-auto py-1 no-scrollbar">
@@ -45,6 +45,8 @@ export const CompareFloatingBar: React.FC<CompareFloatingBarProps> = ({
                   <img
                     src={getThumbnail(p)}
                     alt={p.mpn}
+                    loading="lazy"
+                    decoding="async"
                     className="w-6 h-6 object-contain rounded bg-white flex-shrink-0 p-0.5"
                     onError={(e) => {
                       (e.target as HTMLElement).setAttribute('src', 'https://images.unsplash.com/photo-1608564697071-ddf911d81370?auto=format&fit=crop&w=600&q=80');

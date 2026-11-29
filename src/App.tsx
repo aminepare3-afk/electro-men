@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, lazy, Suspense } from 'react';
 import { Navbar } from './components/Navbar';
 import { Hero3D } from './components/Hero3D';
 import { ProductCard } from './components/ProductCard';
@@ -7,8 +7,6 @@ import { SourcingModal } from './components/SourcingModal';
 import { CartDrawer } from './components/CartDrawer';
 import { CompareModal } from './components/CompareModal';
 import { CompareFloatingBar } from './components/CompareFloatingBar';
-import { AdminPanel } from './components/AdminPanel';
-import { InvestorPanel } from './components/InvestorPanel';
 import { AboutPage } from './components/AboutPage';
 import { PrivacyPolicyPage } from './components/PrivacyPolicyPage';
 import { CookiesPage } from './components/CookiesPage';
@@ -24,6 +22,22 @@ import { Send, Phone, MapPin, Globe, ShieldCheck, Zap, Cpu, Sparkles, Plus, Arro
 // protection à elle seule).
 const ADMIN_SECRET_PATH = '/p=m*g';
 const ADMIN_SECRET_KEYWORD = 'p=m*g';
+
+// Panneaux lourds chargés à la demande (code splitting) : ils ne font plus partie
+// du bundle initial de la boutique, ce qui allège nettement le premier chargement.
+const AdminPanel = lazy(() =>
+  import('./components/AdminPanel').then((m) => ({ default: m.AdminPanel }))
+);
+const InvestorPanel = lazy(() =>
+  import('./components/InvestorPanel').then((m) => ({ default: m.InvestorPanel }))
+);
+
+/** Petit écran d'attente le temps qu'un panneau lourd se charge. */
+const PanelLoader = () => (
+  <div className="flex-1 flex items-center justify-center p-10">
+    <div className="w-8 h-8 rounded-full border-2 border-amber-500 border-t-transparent animate-spin" />
+  </div>
+);
 
 export default function App() {
   // LocalStorage Persistence for Products
@@ -470,7 +484,7 @@ export default function App() {
   if (isInvestorOpen) {
     return (
       <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col font-sans selection:bg-amber-500 selection:text-slate-950">
-        <header className="sticky top-0 z-50 bg-white/90 backdrop-blur-md border-b border-slate-200 px-4 sm:px-6 lg:px-8 py-3.5 flex items-center justify-between shadow-sm">
+        <header className="sticky top-0 z-50 bg-white/95 border-b border-slate-200 px-4 sm:px-6 lg:px-8 py-3.5 flex items-center justify-between shadow-sm">
           <div className="flex items-center gap-3">
             <div className="cursor-pointer" onClick={handleCloseInvestor}>
               <Logo size="md" />
@@ -492,7 +506,9 @@ export default function App() {
         </header>
 
         <main className="flex-1 max-w-7xl w-full mx-auto p-4 sm:p-6 lg:p-8">
-          <InvestorPanel />
+          <Suspense fallback={<PanelLoader />}>
+            <InvestorPanel />
+          </Suspense>
         </main>
       </div>
     );
@@ -503,7 +519,7 @@ export default function App() {
     return (
       <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col font-sans selection:bg-amber-500 selection:text-slate-950">
         {/* Independent Admin Header */}
-        <header className="sticky top-0 z-50 bg-white/90 backdrop-blur-md border-b border-slate-200 px-4 sm:px-6 lg:px-8 py-3.5 flex items-center justify-between shadow-sm">
+        <header className="sticky top-0 z-50 bg-white/95 border-b border-slate-200 px-4 sm:px-6 lg:px-8 py-3.5 flex items-center justify-between shadow-sm">
           <div className="flex items-center gap-3">
             <div className="cursor-pointer" onClick={handleCloseAdmin}>
               <Logo size="md" />
@@ -525,15 +541,17 @@ export default function App() {
 
         {/* Independent Admin Panel Content */}
         <main className="flex-1 max-w-7xl w-full mx-auto p-4 sm:p-6 lg:p-8">
-          <AdminPanel
-            products={products}
-            onAddProduct={handleAddProduct}
-            onUpdateProduct={handleUpdateProduct}
-            onDeleteProduct={handleDeleteProduct}
-            onClearAllProducts={handleClearAllProducts}
-            onBulkImportProducts={handleBulkImportProducts}
-            onClose={handleCloseAdmin}
-          />
+          <Suspense fallback={<PanelLoader />}>
+            <AdminPanel
+              products={products}
+              onAddProduct={handleAddProduct}
+              onUpdateProduct={handleUpdateProduct}
+              onDeleteProduct={handleDeleteProduct}
+              onClearAllProducts={handleClearAllProducts}
+              onBulkImportProducts={handleBulkImportProducts}
+              onClose={handleCloseAdmin}
+            />
+          </Suspense>
         </main>
       </div>
     );

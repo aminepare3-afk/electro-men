@@ -31,6 +31,10 @@ export const Hero3D: React.FC<Hero3DProps> = ({
   const [direction, setDirection] = useState(1);
   const [isPaused, setIsPaused] = useState(false);
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const sectionRef = useRef<HTMLDivElement | null>(null);
+  // Le carrousel tourne en boucle : s'il continue hors écran, il repeint en
+  // permanence pendant que l'utilisateur fait défiler la boutique (source de saccades).
+  const [isVisible, setIsVisible] = useState(true);
 
   const count = featuredProducts.length;
 
@@ -39,17 +43,30 @@ export const Hero3D: React.FC<Hero3DProps> = ({
     setActiveIndex(0);
   }, [count]);
 
+  // Stop the auto-advance as soon as the hero leaves the viewport.
+  useEffect(() => {
+    const el = sectionRef.current;
+    if (!el || typeof IntersectionObserver === 'undefined') return;
+    const observer = new IntersectionObserver(
+      (entries) => setIsVisible(entries[0]?.isIntersecting ?? true),
+      { threshold: 0.05 }
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+
   // Auto-advance the carousel when there are 2+ featured items
   useEffect(() => {
-    if (count < 2 || isPaused) return;
+    if (count < 2 || isPaused || !isVisible) return;
     timerRef.current = setInterval(() => {
+      if (document.hidden) return;
       setDirection(1);
       setActiveIndex((prev) => (prev + 1) % count);
     }, AUTO_ADVANCE_MS);
     return () => {
       if (timerRef.current) clearInterval(timerRef.current);
     };
-  }, [count, isPaused]);
+  }, [count, isPaused, isVisible]);
 
   const goTo = useCallback((idx: number) => {
     setDirection(idx > activeIndex ? 1 : -1);
@@ -68,7 +85,7 @@ export const Hero3D: React.FC<Hero3DProps> = ({
   const current = featuredProducts[activeIndex];
 
   return (
-    <section className="relative min-h-[85vh] flex items-center justify-center overflow-hidden bg-gradient-to-b from-amber-50/60 via-slate-50 to-white text-slate-900 border-b border-slate-200 py-12 px-4 sm:px-6 lg:px-8">
+    <section ref={sectionRef} className="relative min-h-[85vh] flex items-center justify-center overflow-hidden bg-gradient-to-b from-amber-50/60 via-slate-50 to-white text-slate-900 border-b border-slate-200 py-12 px-4 sm:px-6 lg:px-8">
       {/* Background Circuit Grid Pattern */}
       <div className="absolute inset-0 bg-[radial-gradient(#d4af37_1px,transparent_1px)] [background-size:28px_28px] opacity-20 pointer-events-none"></div>
 
@@ -87,7 +104,7 @@ export const Hero3D: React.FC<Hero3DProps> = ({
         >
           {/* Badge */}
           <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-amber-500/10 border border-amber-500/30 text-amber-800 text-xs sm:text-sm font-mono tracking-wide backdrop-blur-md">
-            <Zap className="w-4 h-4 text-amber-600 animate-pulse" />
+            <Zap className="w-4 h-4 text-amber-600" />
             <span>N°1 Vente de Composants & Sourcing Sur-Mesure au Burkina Faso</span>
           </div>
 

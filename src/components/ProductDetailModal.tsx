@@ -126,6 +126,8 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                   <img
                     src={images[activeMedia.index] || images[0]}
                     alt={product.name}
+                    loading="lazy"
+                    decoding="async"
                     className="w-full h-full object-contain"
                     onError={(e) => {
                       (e.target as HTMLElement).setAttribute('src', 'https://images.unsplash.com/photo-1608564697071-ddf911d81370?auto=format&fit=crop&w=600&q=80');
@@ -156,7 +158,7 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                           : 'border-slate-200 hover:border-slate-300'
                       }`}
                     >
-                      <img src={img} alt={`Photo ${idx + 1}`} className="w-full h-full object-contain bg-slate-100 p-1" />
+                      <img src={img} alt={`Photo ${idx + 1}`} loading="lazy" decoding="async" className="w-full h-full object-contain bg-slate-100 p-1" />
                     </button>
                   ))}
                   {videoInfo && (

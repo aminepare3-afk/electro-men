@@ -11,7 +11,7 @@ interface LegalPageProps {
 export const LegalPage: React.FC<LegalPageProps> = ({ title, onClose, children }) => {
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col font-sans">
-      <header className="sticky top-0 z-50 bg-white/90 backdrop-blur-md border-b border-slate-200 px-4 sm:px-6 lg:px-8 py-3.5 flex items-center justify-between shadow-sm">
+      <header className="sticky top-0 z-50 bg-white/95 border-b border-slate-200 px-4 sm:px-6 lg:px-8 py-3.5 flex items-center justify-between shadow-sm">
         <div className="cursor-pointer" onClick={onClose}>
           <Logo size="md" />
         </div>
