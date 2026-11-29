@@ -32,6 +32,8 @@ export function useInvestorAuth() {
     error: null,
   });
 
+  const [error, setError] = useState<string | null>(null);
+
   const loadProfile = useCallback(async (token: string) => {
     try {
       const res = await fetch('/api/investor/me', { headers: { Authorization: `Bearer ${token}` } });
@@ -108,5 +110,5 @@ export function useInvestorAuth() {
     }
   }, [state.token]);
 
-  return { ...state, login, signup, logout, refreshWallet };
+  return { ...state, login, signup, logout, refreshWallet, error, setError };
 }

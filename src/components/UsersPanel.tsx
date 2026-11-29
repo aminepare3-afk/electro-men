@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
-import { UserCog, CheckCircle2, XCircle, Trash2 } from 'lucide-react';
-import { getAdminParticipants, getAdminParticipations, reviewParticipation, deleteParticipant } from '../services/adminParticipantsService';
+import { UserCog, CheckCircle2, XCircle, Trash2, KeyRound } from 'lucide-react';
+import { getAdminParticipants, getAdminParticipations, reviewParticipation, deleteParticipant, resetParticipantPassword } from '../services/adminParticipantsService';
 import { Participation } from '../types';
 
 interface UsersPanelProps {
@@ -21,6 +21,7 @@ export const UsersPanel: React.FC<UsersPanelProps> = ({ adminPassword }) => {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [processingId, setProcessingId] = useState<string | null>(null);
+  const [resetFeedback, setResetFeedback] = useState<string | null>(null);
 
   const load = async () => {
     setLoading(true);
@@ -64,6 +65,21 @@ export const UsersPanel: React.FC<UsersPanelProps> = ({ adminPassword }) => {
     try {
       await deleteParticipant(adminPassword, id);
       await load();
+    } catch (e: any) {
+      setError(e.message);
+    } finally {
+      setProcessingId(null);
+    }
+  };
+
+  const handleResetPassword = async (id: string, name: string) => {
+    if (!window.confirm(`Envoyer un email de réinitialisation du mot de passe à "${name}" ?`)) return;
+    setProcessingId(id);
+    setResetFeedback(null);
+    setError(null);
+    try {
+      const msg = await resetParticipantPassword(adminPassword, id);
+      setResetFeedback(msg);
     } catch (e: any) {
       setError(e.message);
     } finally {
@@ -133,6 +149,10 @@ export const UsersPanel: React.FC<UsersPanelProps> = ({ adminPassword }) => {
         )}
       </div>
 
+      {resetFeedback && (
+        <div className="bg-emerald-50 border border-emerald-200 text-emerald-700 text-xs rounded-xl p-3">{resetFeedback}</div>
+      )}
+
       {/* Liste des comptes investisseurs */}
       <div>
         <h3 className="text-sm font-bold text-slate-900 mb-3">Tous les comptes ({participants.length})</h3>
@@ -161,6 +181,14 @@ export const UsersPanel: React.FC<UsersPanelProps> = ({ adminPassword }) => {
                     <td className="px-4 py-2.5 text-slate-500">{p.status}</td>
                     <td className="px-4 py-2.5 text-slate-500">{new Date(p.created_at).toLocaleDateString('fr-FR')}</td>
                     <td className="px-4 py-2.5 text-right">
+                      <button
+                        onClick={() => handleResetPassword(p.id, p.full_name)}
+                        disabled={processingId === p.id}
+                        className="text-slate-300 hover:text-amber-600 disabled:opacity-50 transition-colors"
+                        title="Envoyer un email de réinitialisation du mot de passe"
+                      >
+                        <KeyRound className="w-4 h-4" />
+                      </button>
                       <button
                         onClick={() => handleDeleteParticipant(p.id, p.full_name)}
                         disabled={processingId === p.id}

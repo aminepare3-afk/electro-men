@@ -1157,6 +1157,31 @@ app.post("/api/investor/login", async (req: express.Request, res: express.Respon
   }
 });
 
+// Demande de réinitialisation du mot de passe (côté investisseur, sans auth).
+app.post("/api/investor/forgot-password", async (req: express.Request, res: express.Response) => {
+  res.setHeader("Content-Type", "application/json");
+  if (!requireDb(res)) return;
+  const { email } = req.body || {};
+  if (!email || typeof email !== "string" || !email.includes("@")) {
+    return res.status(400).json({ success: false, error: "Email invalide." });
+  }
+  try {
+    const { error } = await supabase!.auth.admin.inviteUserByEmail(email.trim(), {
+      redirectTo: process.env.APP_URL ? `${process.env.APP_URL}/investor` : undefined,
+    });
+    // L'API admin Supabase ne renvoie pas d'erreur spécifique si l'email est inconnu :
+    // le message reste volontairement générique pour ne pas révéler si l'email
+    // existe ou non (prévention contre l'énumération de comptes).
+    if (error && !error.message?.toLowerCase().includes("email not found") && !error.message?.toLowerCase().includes("not found")) {
+      return res.status(500).json({ success: false, error: error.message });
+    }
+    return res.status(200).json({ success: true, message: `Si un compte existe pour ${email.trim()}, un email de réinitialisation vient d'être envoyé.` });
+  } catch (e: any) {
+    console.error("[forgot-password]", e);
+    return res.status(500).json({ success: false, error: "Erreur serveur." });
+  }
+});
+
 app.get("/api/investor/me", async (req: express.Request, res: express.Response) => {
   res.setHeader("Content-Type", "application/json");
   const userId = await requireParticipant(req, res);
@@ -1446,6 +1471,35 @@ app.delete("/api/admin/participants/:id", async (req: express.Request, res: expr
     return res.status(200).json({ success: true });
   } catch (e: any) {
     return res.status(500).json({ success: false, error: e?.message || "Erreur lors de la suppression." });
+  }
+});
+
+// Réinitialise le mot de passe d'un investisseur : Supabase Auth lui envoie un
+// email avec un lien de réinitialisation. L'admin ne voit JAMAIS le mot de passe
+// (il n'est stocké en clair nulle part, il est haché en base).
+app.post("/api/admin/participants/:id/reset-password", async (req: express.Request, res: express.Response) => {
+  res.setHeader("Content-Type", "application/json");
+  if (!(await requireAdmin(req, res))) return;
+  if (!requireDb(res)) return;
+  const participantId = req.params.id;
+  try {
+    const { data: userRow, error: fetchError } = await supabase!.auth.admin.getUserById(participantId);
+    if (fetchError || !userRow) {
+      return res.status(404).json({ success: false, error: "Investisseur introuvable." });
+    }
+    const email = userRow.user.email;
+    if (!email) {
+      return res.status(400).json({ success: false, error: "Cet investisseur n'a pas d'email enregistré. Demandez-lui de re-créer son compte." });
+    }
+    const { error: sendError } = await supabase!.auth.admin.inviteUserByEmail(email, {
+      redirectTo: process.env.APP_URL ? `${process.env.APP_URL}/investor` : undefined,
+    });
+    if (sendError) return res.status(500).json({ success: false, error: sendError.message });
+    await logAudit((req as any).adminUserId || null, "Admin", "update", `participant_profiles/${participantId}/password-reset`);
+    return res.status(200).json({ success: true, message: `Un email de réinitialisation vient d'être envoyé à ${email}.` });
+  } catch (e: any) {
+    console.error("[Reset participant password]", e);
+    return res.status(500).json({ success: false, error: e?.message || "Erreur lors de la réinitialisation." });
   }
 });
 

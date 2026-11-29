@@ -51,3 +51,13 @@ export async function deleteParticipant(adminPassword: string, id: string): Prom
   const json = await res.json();
   if (!json.success) throw new Error(json.error || 'Erreur de suppression.');
 }
+
+export async function resetParticipantPassword(adminPassword: string, id: string): Promise<string> {
+  const res = await fetch(`/api/admin/participants/${id}/reset-password`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'x-admin-password': adminPassword },
+  });
+  const json = await res.json();
+  if (!json.success) throw new Error(json.error || 'Erreur lors de la réinitialisation.');
+  return json.message || 'Email de réinitialisation envoyé.';
+}
